@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: monospace; background: #1a1a2e; color: #eee;
+           display: flex; flex-direction: column; height: 100vh; }
+    #log { flex: 1; overflow-y: auto; padding: 8px;
+           background: #16213e; font-size: 11px; line-height: 1.6; color: #7ec8e3; }
+    .btns { padding: 10px 12px; background: #0f3460; }
+    .btns p { font-size: 11px; color: #aaa; margin-bottom: 8px; text-align: center; }
+    .btns-scroll { display: flex; flex-direction: row; overflow-x: auto;
+                   gap: 8px; padding-bottom: 4px; white-space: nowrap; }
+    .btns-scroll::-webkit-scrollbar { display: none; }
+    button { flex-shrink: 0; padding: 8px 14px; border: none; border-radius: 6px;
+             font-size: 13px; color: white; cursor: pointer; background: #e94560; }
+    button:active { opacity: 0.7; }
+    .btn-async { background: #f5a623; }
+  </style>
+</head>
+<body>
+  <div id="log"></div>
+  <div class="btns">
+    <p>WebView → Native</p>
+    <div class="btns-scroll">
+      <button onclick="webEvent2_1()">event_2_1</button>
+      <button onclick="webEvent2_2()">event_2_2</button>
+      <button class="btn-async" onclick="webEvent2_3()">event_2_3</button>
+    </div>
+  </div>
+
+  <script>
+    // 웹 → 네이티브 응답 대기 콜백 저장소
+    let cbCounter = 0;
+    const pending = {};
+
+    function addLog(msg) {
+      const area = document.getElementById("log");
+      const t = new Date().toTimeString().slice(0, 8);
+      const div = document.createElement("div");
+      div.textContent = "[" + t + "] " + msg;
+      area.appendChild(div);
+      area.scrollTop = area.scrollHeight;
+    }
+
+    // ── 네이티브 → 웹 메시지 수신 ─────────────────────────────────
+    // controller.send() / controller.sendAsync() 호출 시 이 함수로 진입
+    window.postMessage = function(jsonStr) {
+      const msg = JSON.parse(jsonStr);
+      addLog("Native → Web [" + msg.action + "]: " + JSON.stringify(msg.data));
+
+      if (!msg.callbackId) return; // event_1_1: 단방향, 응답 없음
+
+      if (msg.action === "event_1_2") {
+        // 즉시 응답
+        window.Bridge.postMessage(JSON.stringify({
+          type: "response", action: msg.action,
+          callbackId: msg.callbackId, success: true,
+          data: { value: "Web immediate response" }
+        }));
+        addLog("Web → Native [response to event_1_2]: sent");
+
+      } else if (msg.action === "event_1_3") {
+        // 3초 후 응답
+        addLog("Web: will respond in 3s...");
+        setTimeout(function() {
+          window.Bridge.postMessage(JSON.stringify({
+            type: "response", action: msg.action,
+            callbackId: msg.callbackId, success: true,
+            data: { value: "Web value after 3s" }
+          }));
+          addLog("Web → Native [response to event_1_3]: sent (3s later)");
+        }, 3000);
+      }
+    };
+
+    // ── 네이티브 → 웹 응답 수신 ───────────────────────────────────
+    // 웹이 먼저 callbackId를 포함해 보낸 요청에 대한 네이티브 응답
+    window.resolveCallback = function(jsonStr) {
+      const msg = JSON.parse(jsonStr);
+      addLog("Native → Web [response]: " + JSON.stringify(msg.data));
+      if (msg.callbackId && pending[msg.callbackId]) {
+        pending[msg.callbackId](msg);
+        delete pending[msg.callbackId];
+      }
+    };
+
+    // ── 웹 → 네이티브 버튼 핸들러 ────────────────────────────────
+
+    // event_2_1: 단방향, 응답 없음
+    function webEvent2_1() {
+      addLog("Web → Native [event_2_1]");
+      window.Bridge.postMessage(JSON.stringify({
+        type: "request", action: "event_2_1",
+        data: { message: "Hello from web [event_2_1]" }
+      }));
+    }
+
+    // event_2_2: 단방향, 응답 없음
+    function webEvent2_2() {
+      addLog("Web → Native [event_2_2]");
+      window.Bridge.postMessage(JSON.stringify({
+        type: "request", action: "event_2_2",
+        data: { message: "Hello from web [event_2_2]" }
+      }));
+    }
+
+    // event_2_3: 네이티브가 3초 후 응답
+    function webEvent2_3() {
+      const cbId = "web_cb_" + (cbCounter++);
+      pending[cbId] = function(res) {
+        addLog("Web ← Native [response to event_2_3 (3s)]: " + JSON.stringify(res.data));
+      };
+      addLog("Web → Native [event_2_3]: waiting 3s...");
+      window.Bridge.postMessage(JSON.stringify({
+        type: "request", action: "event_2_3", callbackId: cbId,
+        data: { message: "Hello from web [event_2_3]" }
+      }));
+    }
+
+    addLog("[Web] Page loaded");
+  </script>
+</body>
+</html>
